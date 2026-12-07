@@ -1,0 +1,42 @@
+# À placer dans le dépôt GitHub sous : .github/workflows/bot.yml
+name: Bot bons plans
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # toutes les 15 minutes (gratuit sur un dépôt public)
+  workflow_dispatch:          # bouton "Run workflow" pour lancer à la main
+
+permissions:
+  contents: write             # pour sauvegarder seen.json (anti-doublons)
+
+concurrency:
+  group: bot-bons-plans
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Envoyer les nouveaux bons plans
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
+        run: python bot.py
+
+      - name: Sauvegarder la mémoire anti-doublons
+        run: |
+          git config user.name "bons-plans-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add seen.json
+          git diff --cached --quiet || git commit -m "maj seen.json"
+          git push
