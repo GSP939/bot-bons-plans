@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -35,9 +36,18 @@ FEEDS = [f.strip() for f in os.getenv("FEEDS", ",".join(DEFAULT_FEEDS)).split(",
 MAX_AGE_HOURS = float(os.getenv("MAX_AGE_HOURS", "6"))
 MAX_PER_RUN = int(os.getenv("MAX_PER_RUN", "5"))
 DRY_RUN = os.getenv("DRY_RUN") == "1"
-# On extrait le token même s'il a été collé avec du texte autour (ex. tout le message de BotFather).
-_token_match = re.search(r"\d{5,}:[A-Za-z0-9_-]{30,}", os.getenv("TELEGRAM_TOKEN", ""))
-TOKEN = _token_match.group(0) if _token_match else ""
+def clean_token(raw: str) -> str:
+    """Retrouve le token même collé avec du texte autour ou des caractères invisibles
+    (WhatsApp, notes, etc. en ajoutent parfois au copier-coller)."""
+    text = "".join(c for c in raw if unicodedata.category(c) != "Cf")  # caractères invisibles
+    for colon in ("：", "∶", "꞉", "﹕"):  # deux-points « look-alike »
+        text = text.replace(colon, ":")
+    pattern = r"\d{5,}:[A-Za-z0-9_-]{30,}"
+    match = re.search(pattern, text) or re.search(pattern, re.sub(r"\s+", "", text))
+    return match.group(0) if match else ""
+
+
+TOKEN = clean_token(os.getenv("TELEGRAM_TOKEN", ""))
 CHAT = os.getenv("TELEGRAM_CHAT", "").strip()
 
 SEEN_FILE = Path(__file__).with_name("seen.json")
@@ -149,7 +159,14 @@ def source_name(feed_url: str, parsed) -> str:
 
 def main() -> int:
     if not DRY_RUN and not TOKEN:
-        print("TELEGRAM_TOKEN manquant ou mal collé : il doit ressembler à 123456789:ABCdef... (chiffres, deux-points, lettres).", file=sys.stderr)
+        raw = os.getenv("TELEGRAM_TOKEN", "")
+        # Diagnostic sans jamais afficher le token (les logs d'un dépôt public sont visibles par tous).
+        print(
+            "TELEGRAM_TOKEN manquant ou mal collé : il doit ressembler à 123456789:ABCdef... "
+            f"(reçu : {len(raw)} caractères, {sum(c.isdigit() for c in raw)} chiffres, "
+            f"{raw.count(':')} deux-points, {sum(not c.isascii() for c in raw)} caractères spéciaux).",
+            file=sys.stderr,
+        )
         return 1
     if not DRY_RUN and not CHAT:
         print("TELEGRAM_CHAT manquant : mets le nom du canal, ex. @mon_canal.", file=sys.stderr)
