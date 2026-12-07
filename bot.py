@@ -34,8 +34,8 @@ FEEDS = [f.strip() for f in os.getenv("FEEDS", ",".join(DEFAULT_FEEDS)).split(",
 MAX_AGE_HOURS = float(os.getenv("MAX_AGE_HOURS", "6"))
 MAX_PER_RUN = int(os.getenv("MAX_PER_RUN", "5"))
 DRY_RUN = os.getenv("DRY_RUN") == "1"
-TOKEN = os.getenv("TELEGRAM_TOKEN", "")
-CHAT = os.getenv("TELEGRAM_CHAT", "")
+TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+CHAT = os.getenv("TELEGRAM_CHAT", "").strip()
 
 SEEN_FILE = Path(__file__).with_name("seen.json")
 SEEN_LIMIT = 2000
@@ -118,11 +118,15 @@ def send(message: str) -> bool:
         print("----- MESSAGE -----")
         print(message)
         return True
-    r = requests.post(
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-        json={"chat_id": CHAT, "text": message, "parse_mode": "HTML", "disable_web_page_preview": False},
-        timeout=20,
-    )
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+            json={"chat_id": CHAT, "text": message, "parse_mode": "HTML", "disable_web_page_preview": False},
+            timeout=20,
+        )
+    except requests.RequestException as e:
+        print(f"Telegram injoignable : {e.__class__.__name__}", file=sys.stderr)
+        return False
     if r.status_code == 429:  # Telegram demande d'attendre
         wait = r.json().get("parameters", {}).get("retry_after", 5)
         time.sleep(wait + 1)
@@ -173,18 +177,24 @@ def main() -> int:
 
     candidates.sort(key=lambda c: c[0])  # du plus ancien au plus récent
     sent = 0
+    failed = 0
     for published, eid, entry, src in candidates[-MAX_PER_RUN:]:
         if send(build_message(entry, published, src)):
             sent += 1
             seen.append(eid)
             seen_set.add(eid)
             time.sleep(1)
+        else:
+            failed += 1
     # ceux qui dépassaient la limite du passage sont marqués vus pour éviter un rattrapage en rafale
     for _, eid, _, _ in candidates[:-MAX_PER_RUN]:
         seen.append(eid)
 
     save_seen(seen)
     print(f"{sent} bon(s) plan(s) envoyé(s), {len(candidates)} nouveau(x) trouvé(s).")
+    if failed:
+        print(f"{failed} envoi(s) refusé(s) par Telegram : vérifie le token et que le bot est admin du canal.", file=sys.stderr)
+        return 1
     return 0
 
 
